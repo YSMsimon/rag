@@ -1,0 +1,14 @@
+{
+  "name": "@rag/rag-service",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "db:check": "node --env-file=../../.env src/db-check.ts"
+  },
+  "dependencies": {
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.23.1"
+  }
+}
