@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "db:check": "node --env-file=../../.env src/db-check.ts",
-    "db:migrate": "node --env-file=../../.env src/migrate.ts"
+    "db:migrate": "node --env-file=../../.env src/migrate.ts",
+    "db:ingest": "node --env-file=../../.env src/ingest.ts"
   },
   "dependencies": {
     "pg": "^8.23.1"
