@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readdir, readFile} from "node:fs/promises";
 import path from "node:path";
 import pg from "pg";
+import { replaceChunks} from "./store-chunks.ts";
 
 const [sourceName, folder] = process.argv.slice(2);
 if (!sourceName || !folder) {
@@ -23,7 +24,7 @@ if (files.length == 0){
 const client = new pg.Client({ connectionString: url});
 await client.connect();
 
-const counts = { inserted: 0, updated: 0, unchanged: 0, deleted: 0};
+const counts = { inserted: 0, updated: 0, unchanged: 0, deleted: 0, chunks: 0};
 try{
     await client.query("BEGIN");
     const source = await client.query<{ id: string }>(
@@ -38,7 +39,7 @@ try{
         const hash = createHash("sha256").update(content).digest("hex");
         const title = content.match(/^#\s+(.+)$/m)?.[1].trim() ?? path.basename(file);
 
-        const result = await client.query<{ inserted: boolean}>(
+        const result = await client.query<{ id: string; inserted: boolean}>(
             `INSERT INTO rag.documents (source_id, external_id, title, content, content_hash)
             VALUES ($1, $2, $3, $4, $5)
             ON CONFLICT (source_id, external_id) DO UPDATE
@@ -47,7 +48,7 @@ try{
             content_hash = EXCLUDED.content_hash,
             updated_at = now()
             WHERE rag.documents.content_hash != EXCLUDED.content_hash
-            RETURNING (created_at = updated_at) AS inserted
+            RETURNING id, (created_at = updated_at) AS inserted
             `, [sourceId, file, title, content, hash],
         );
         const row = result.rows[0];
@@ -57,6 +58,9 @@ try{
             counts.inserted++;
         } else {
             counts.updated ++;
+        }
+        if (row){
+            counts.chunks += await replaceChunks(client, row.id, title, content);
         }
     }
     const deleted = await client.query(
