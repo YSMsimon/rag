@@ -1,3 +1,5 @@
 node_modules/
 .env
 .deep-copilot/
+services/rag/data/*
+!services/rag/data/sample/
