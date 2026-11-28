@@ -8,7 +8,8 @@
     "db:ingest": "node --env-file=../../.env src/ingest.ts",
     "test": "node --test src/*.test.ts",
     "db:rechunk": "node --env-file=../../.env src/rechunk.ts",
-    "search:bm25": "node --env-file=../../.env src/search.ts"
+    "search:bm25": "node --env-file=../../.env src/search.ts",
+    "eval": "node --env-file=../../.env src/eval.ts"
   },
   "dependencies": {
     "pg": "^8.23.1"
