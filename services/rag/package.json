@@ -10,7 +10,8 @@
     "db:rechunk": "node --env-file=../../.env src/rechunk.ts",
     "search:bm25": "node --env-file=../../.env src/search.ts",
     "eval": "node --env-file=../../.env src/eval.ts",
-    "embed:check": "node --env-file=../../.env src/embed-check.ts"
+    "embed:check": "node --env-file=../../.env src/embed-check.ts",
+    "db:embed": "node --env-file=../../.env src/embed-chunks.ts"
   },
   "dependencies": {
     "pg": "^8.23.1"
