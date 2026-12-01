@@ -8,7 +8,7 @@ const RRF_K =60;
 const CANDIDATES = 50;
 
 export async function searchHybrid(
-    client: pg.Client,
+    client: pg.ClientBase,
     provider: EmbeddingProvider,
     query: string,
     limit = 10,

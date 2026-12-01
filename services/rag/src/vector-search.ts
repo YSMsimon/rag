@@ -3,7 +3,7 @@ import type { SearchResult } from "./bm25.ts";
 import type { EmbeddingProvider } from "./embeddings.ts";
 
 export async function searchVector(
-    client: pg.Client,
+    client: pg.ClientBase,
     provider: EmbeddingProvider,
     query: string,
     limit = 10,

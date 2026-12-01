@@ -13,7 +13,7 @@ export type SearchResult = {
 }
 
 export async function searchBm25(
-    client: pg.Client,
+    client: pg.ClientBase,
     query: string,
     limit = 10,
 ): Promise<SearchResult[]> {
