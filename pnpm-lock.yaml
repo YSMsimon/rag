@@ -17,10 +17,19 @@ importers:
 
   services/backend:
     dependencies:
+      express:
+        specifier: ^5.3.0
+        version: 5.3.0
       pg:
         specifier: ^8.23.1
         version: 8.23.1
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
     devDependencies:
+      '@types/express':
+        specifier: ^5.0.6
+        version: 5.0.6
       '@types/pg':
         specifier: ^8.23.1
         version: 8.23.1
