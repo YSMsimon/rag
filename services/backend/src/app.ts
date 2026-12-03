@@ -2,6 +2,7 @@ import express, {type NextFunction, type Request, type Response} from "express";
 import pg from "pg";
 import {z } from "zod";
 import {hashPassword, verifyPassword} from "./password.ts";
+import { ACCESS_TOKEN_SECONDS, signToken} from "./jwt.ts";
 
 const Email = z.string().trim().toLowerCase().max(254).pipe(z.email());
 
@@ -17,7 +18,7 @@ const LoginBody = z.object({
 
 const DUMMY_HASH = await hashPassword("dummy password");
 
-export function createApp(pool: pg.Pool){
+export function createApp(pool: pg.Pool, jwtSecret: string){
     const app = express();
     app.use(express.json());
     app.get("/health", (_req, res) => {
@@ -70,7 +71,13 @@ export function createApp(pool: pg.Pool){
             res.status(401).json({error: "invalid email or password"});
             return;
         }
-        res.json({user: {id: user.id, email: user.email}});
+        const accessToken = signToken(user.id, jwtSecret)
+        res.json({
+            accessToken,
+            tokenType: "Bearer",
+            expiresIn: ACCESS_TOKEN_SECONDS,
+            user: {id: user.id, email: user.email},
+        });
     });
     app.use((_req, res)=> {
         res.status(404).json({error: "not found"});
