@@ -3,6 +3,7 @@ import pg from "pg";
 import {z } from "zod";
 import {hashPassword, verifyPassword} from "./password.ts";
 import { ACCESS_TOKEN_SECONDS, signToken} from "./jwt.ts";
+import {requireAuth} from "./auth-middleware.ts";
 
 const Email = z.string().trim().toLowerCase().max(254).pipe(z.email());
 
@@ -79,6 +80,21 @@ export function createApp(pool: pg.Pool, jwtSecret: string){
             user: {id: user.id, email: user.email},
         });
     });
+    
+    app.get("/me", requireAuth(jwtSecret), async(_req, res) =>{
+        const userId: string = res.locals.userId;
+        const result = await pool.query<{id: string; email: string; created_at:Date}>(
+            "SELECT id, email, created_at FROM backend.users WHERE id = $1",
+            [userId],
+        );
+        const user = result.rows[0];
+        if (!user){
+            res.status(401).json({error: "invalid or missing token"});
+            return;
+        }
+        res.json({ user});
+    });
+
     app.use((_req, res)=> {
         res.status(404).json({error: "not found"});
     });
