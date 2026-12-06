@@ -1,6 +1,7 @@
 import pg from "pg";
 import {createApp} from "./app.ts";
 import {geminiProvider} from "./embeddings.ts";
+import {geminiGenerator} from "./generator.ts";
 
 const url = process.env.DATABASE_URL;
 if (!url) {
@@ -13,7 +14,7 @@ if (!apiKey) {
 
 const PORT = Number(process.env.RAG_PORT ?? 3001);
 const pool = new pg.Pool({ connectionString: url, max: 5});
-const app = createApp(pool, geminiProvider(apiKey));
+const app = createApp(pool, geminiProvider(apiKey), geminiGenerator(apiKey));
 app.listen(PORT, "127.0.0.1", (error)=> {
     if (error){
         throw error;

@@ -3,13 +3,22 @@ import pg from "pg";
 import { z} from "zod";
 import type {EmbeddingProvider} from "./embeddings.ts";
 import { searchHybrid} from "./hybrid.ts";
+import {answerQuestion} from "./answer.ts";
+import type {GenerationProvider} from "./generator.ts";
+import type {Source} from "./prompts.ts";
+import {getSources} from "./sources.ts";
 
 const SearchBody = z.object({
     query: z.string().trim().min(1).max(1000),
     limit: z.number().int().min(1).max(50).default(10),
 });
 
-export function createApp(pool: pg.Pool, provider: EmbeddingProvider){
+const AskBody = z.object({
+    question: z.string().trim().min(1).max(1000),
+    limit: z.number().int().min(1).max(20).default(5),
+})
+
+export function createApp(pool: pg.Pool, provider: EmbeddingProvider, generator: GenerationProvider){
     const app = express();
     app.use(express.json());
     app.get("/health", (_req, res) => {
@@ -28,6 +37,24 @@ export function createApp(pool: pg.Pool, provider: EmbeddingProvider){
         } finally {
             client.release();
         }
+    });
+    app.post("/ask", async(req, res) =>{
+        const parsed = AskBody.safeParse(req.body);
+        if(!parsed.success){
+            res.status(400).json({error: z.prettifyError(parsed.error)});
+            return;
+        }
+        const {question, limit} = parsed.data;
+        let sources: Source[];
+        const client = await pool.connect();
+        try{
+            const results = await searchHybrid(client, provider, question, limit);
+            sources = await getSources(client, results.map((result) => result.chunk_id));
+        }finally {
+            client.release();
+        }
+        const answer = await answerQuestion(generator, question, sources);
+        res.json(answer);
     });
 
     app.use((_req, res) =>{
