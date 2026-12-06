@@ -15,6 +15,7 @@ const SYSTEM = [
     "You answer questions about technical documentation.",
     "Use only the sources in the user message. Do not use outside knowledge.",
     "After each sentence that uses a source, cite its id in square brackets, like [1] or [1][3].",
+    "When a sentence uses more than one source, put each id in its own brackets, like [1][3], never [1, 3].",
     `If the sources do not contain the answer, reply something like: ${NO_ANSWER}`,
 ].join("\n");
 
