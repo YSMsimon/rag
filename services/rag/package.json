@@ -14,7 +14,8 @@
     "db:embed": "node --env-file=../../.env src/embed-chunks.ts",
     "search:vector": "node --env-file=../../.env src/search-vector.ts",
     "search:hybrid": "node --env-file=../../.env src/search-hybrid.ts",
-    "api": "node --env-file=../../.env src/server.ts"
+    "api": "node --env-file=../../.env src/server.ts",
+    "generate:check": "node --env-file=../../.env src/generate-check.ts"
   },
   "dependencies": {
     "express": "^5.3.0",
