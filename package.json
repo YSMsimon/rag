@@ -4,7 +4,7 @@
   "type": "module",
   "packageManager": "pnpm@10.34.5",
   "scripts": {
-    "typecheck": "tsc -p services/rag && tsc -p services/backend"
+    "typecheck": "tsc -p services/rag && tsc -p services/backend && tsc -b apps/web"
   },
   "devDependencies": {
     "@types/node": "^26.6.8",
