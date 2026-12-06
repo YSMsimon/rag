@@ -30,6 +30,7 @@ test("puts the rules in system, not in user", () => {
     assert.equal(prompt.user.includes(NO_ANSWER), false);
 });
 
-test("throws when there are no sources", () => {
-    assert.throws(() => buildPrompt("How do I delete a file?", []), /at least one source/);
+test("says no sources were found when the list is empty", () => {
+    const prompt = buildPrompt("How do I delete a file?", []);
+    assert.equal(prompt.user, "No sources were found for this question.\n\nQuestion: How do I delete a file?");
 });

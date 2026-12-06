@@ -20,16 +20,17 @@ const SYSTEM = [
 ].join("\n");
 
 export function buildPrompt(question: string, sources: Source[]): Prompt{
-    if (sources.length ===0){
-        throw new Error("buildPrompt needs at least one source");
+    let sourceText = "No sources were found for this question.";
+    if (sources.length > 0){
+        const blocks: string[] = [];
+        for (const [i, source] of sources.entries()){
+            const id = i + 1;
+            blocks.push(
+                `<source id="${id}" file="${source.file}" heading="${source.heading}">\n${source.content}\n</source>`,
+            );
+        }
+        sourceText = blocks.join("\n\n");
     }
-    const blocks: string[] = [];
-    for (const [i, source] of sources.entries()){
-        const id = i + 1;
-        blocks.push(
-            `<source id="${id}" file="${source.file}" heading="${source.heading}">\n${source.content}\n</source>`,
-        );
-    }
-    const user = `${blocks.join("\n\n")}\n\nQuestion: ${question}`;
+    const user = `${sourceText}\n\nQuestion: ${question}`;
     return {system: SYSTEM, user}
 }
