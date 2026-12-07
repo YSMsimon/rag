@@ -11,21 +11,24 @@ export async function replaceChunks(
     const chunks = chunkMarkdown(content).map((chunk) => {
         const heading = chunk.heading || title;
         const tokens = tokenize(`${heading}\n${chunk.content}`);
-        return {heading, content: chunk.content, tokens};
+        return {heading, content: chunk.content, tokens, startLine: chunk.startLine, endLine: chunk.endLine};
     });
     await client.query("DELETE FROM rag.chunks WHERE document_id = $1", [documentId]);
     const inserted = await client.query<{id: string, chunk_index: number}>(
-        `INSERT INTO rag.chunks (document_id, chunk_index, heading, content, token_count)
-        SELECT $1::bigint, t.chunk_index, t.heading, t.content, t.token_count
-        FROM unnest($2::int[], $3::text[], $4::text[], $5::int[])
-        AS t(chunk_index, heading, content, token_count)
-        RETURNING id, chunk_index`,
+        `INSERT INTO rag.chunks (document_id, chunk_index, heading, content, token_count, start_line, end_line)
+        SELECT $1::bigint, t.chunk_index, t.heading, t.content, t.token_count, t.start_line, t.end_line
+        FROM unnest($2::int[], $3::text[], $4::text[], $5::int[], $6::int[], $7::int[])
+        AS t(chunk_index, heading, content, token_count, start_line, end_line)
+
+        `,
         [
             documentId,
             chunks.map((_, i) =>i),
             chunks.map((c) => c.heading),
             chunks.map((c) => c.content),
             chunks.map((c) => c.tokens.length),
+            chunks.map((c) => c.startLine),
+            chunks.map((c) => c.endLine)
         ],
     );
     const termList: string[] = [];
