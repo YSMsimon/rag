@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react"
+import { Fragment, memo, useEffect, useMemo, useRef, useState } from "react"
 import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown"
 import remarkGfm from "remark-gfm"
 import { usePanelRef } from "react-resizable-panels"
@@ -54,6 +54,8 @@ import {
 } from "@/components/ai-elements/artifact"
 
 type SourceDoc = (typeof mock.sources)[number]
+type Citation = {n: number; file: string; heading:string}
+type AskResponse = {answer:string; sources: Citation[]}
 type Phase = "idle" | "searching" | "streaming" | "done"
 type Segment = { text: string; support: boolean }
 type HastNode = { type: string; value: string | undefined; children: HastNode[] | undefined }
@@ -105,6 +107,14 @@ const DOC_COMPONENTS: Partial<Components> = {
   h4: headingWithSlug("h4"),
 }
 
+const DocMarkdown = memo(function DocMarkdown({ text }: { text: string }) {
+  return (
+    <ReactMarkdown remarkPlugins={[remarkGfm]} components={DOC_COMPONENTS}>
+      {text}
+    </ReactMarkdown>
+  )
+})
+
 // "[4][5]" becomes "[4,5](#cite-4-5)" so Markdown hands it to our link renderer
 function linkCitations(text: string): string {
   return text.replace(/((?:\[\d+\])+)/g, (group) => {
@@ -151,26 +161,17 @@ export default function App() {
   const [input, setInput] = useState("")
   const [question, setQuestion] = useState("")
   const [phase, setPhase] = useState<Phase>("idle")
-  const [sources, setSources] = useState<SourceDoc[]>([])
+  const [sources, setSources] = useState<Citation[]>([])
   const [answer, setAnswer] = useState("")
+  const [error, setError] = useState("")
   const [selected, setSelected] = useState<number | null>(null)
   const [panelOpen, setPanelOpen] = useState(true)
   const [chatOpen, setChatOpen] = useState(true)
   const sourcesPanel = usePanelRef()
   const chatPanel = usePanelRef()
-  const timers = useRef<number[]>([])
+  const controller = useRef<AbortController | null>(null)
 
   const busy = phase === "searching" || phase === "streaming"
-
-  function clearTimers() {
-    for (const id of timers.current) {
-      window.clearTimeout(id)
-      window.clearInterval(id)
-    }
-    timers.current = []
-  }
-
-  useEffect(() => clearTimers, [])
 
   function togglePanel() {
     const panel = sourcesPanel.current
@@ -199,41 +200,52 @@ export default function App() {
     }
   }
 
-  // Preview only: fakes the stream events the real POST /ask/stream will send
-  function ask(text: string) {
+  async function ask(text: string){
     const q = text.trim()
-    if (q === "") {
+    if (q === ""){
       return
     }
-    clearTimers()
+    const current = new AbortController()
+    controller.current = current
     setQuestion(q)
     setInput("")
     setPhase("searching")
     setSources([])
     setAnswer("")
+    setError("")
     setSelected(null)
-
-    const searchDone = window.setTimeout(() => {
-      setSources(mock.sources)
-      setPhase("streaming")
-      const tokens = mock.answer.split(/(\s+)/)
-      let shown = 0
-      const stream = window.setInterval(() => {
-        shown = shown + 3
-        setAnswer(tokens.slice(0, shown).join(""))
-        if (shown >= tokens.length) {
-          window.clearInterval(stream)
-          setPhase("done")
-        }
-      }, 45)
-      timers.current.push(stream)
-    }, 900)
-    timers.current.push(searchDone)
+    try{
+      const response = await fetch("/api/ask", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({ question:q }),
+        signal: current.signal,
+      })
+      if (!response.ok){
+        throw new Error(`The server answered ${response.status}`)
+      }
+      const data = (await response.json()) as AskResponse
+      setSources(data.sources)
+      setAnswer(data.answer)
+      setPhase("done")
+    } catch(err){
+      if (current.signal.aborted){
+        return
+      }
+      let message = "Something went wrong"
+      if (err instanceof Error){
+        message = err.message
+      }
+      setError(message)
+      setPhase("done")
+    }
   }
 
   function submit() {
     if (busy) {
-      clearTimers()
+      if (controller.current !== null){
+        controller.current.abort()
+      }
       setPhase("done")
     } else {
       ask(input)
@@ -371,11 +383,8 @@ export default function App() {
                   </Message>
 
                   <div className="space-y-4">
-                    {question !== mock.question && (
-                      <SystemMessage variant="warning">
-                        Preview data: every question gets the same sample answer
-                        about fs.rm.
-                      </SystemMessage>
+                    {error !== "" && (
+                      <SystemMessage variant="error">{error}</SystemMessage>
                     )}
                     {phase === "searching" && (
                       <TextShimmer className="text-sm">Searching…</TextShimmer>
@@ -423,9 +432,8 @@ export default function App() {
     </ResizablePanelGroup>
   )
 }
-
 type SourcePanelProps = {
-  sources: SourceDoc[]
+  sources: Citation[]
   selected: number | null
   visible: boolean
   onSelect: (n: number | null) => void
@@ -442,7 +450,7 @@ function SourcePanel({ sources, selected, visible, onSelect, extraAction }: Sour
         </ArtifactHeader>
         <ArtifactContent className="text-muted-foreground flex flex-col items-center justify-center gap-2 text-center text-sm">
           <FileText className="size-8" />
-          <p>Sources show up here after you search.</p>
+          <p>Cited sources show up here.</p>
           <p>Click a citation to open the document at the part it came from.</p>
         </ArtifactContent>
       </Artifact>
@@ -478,14 +486,47 @@ function SourcePanel({ sources, selected, visible, onSelect, extraAction }: Sour
     )
   }
 
-  const doc = sources.find((s) => s.n === selected)
-  if (doc === undefined) {
+  const index = sources.findIndex((s) => s.n === selected)
+  if (index === -1) {
     return null
+  }
+  const citation = sources[index]
+
+  // Cited numbers can have gaps (2, 5), so prev and next go by position in the list
+  let prev: number | null = null
+  if (index > 0) {
+    prev = sources[index - 1].n
+  }
+  let next: number | null = null
+  if (index < sources.length - 1) {
+    next = sources[index + 1].n
+  }
+
+  // Temporary until step 5: only the sample documents in mock-data.json can open
+  const doc = mock.sources.find((s) => s.file === citation.file && s.heading === citation.heading)
+  if (doc === undefined) {
+    return (
+      <Artifact className="h-full">
+        <ArtifactHeader>
+          <ArtifactTitle>{citation.file}</ArtifactTitle>
+          <ArtifactActions>
+            {extraAction}
+            <ArtifactClose onClick={() => onSelect(null)} />
+          </ArtifactActions>
+        </ArtifactHeader>
+        <ArtifactContent className="text-muted-foreground flex flex-col items-center justify-center gap-2 text-center text-sm">
+          <FileText className="size-8" />
+          <p>{citation.heading}</p>
+          <p>Document preview is not available yet.</p>
+        </ArtifactContent>
+      </Artifact>
+    )
   }
   return (
     <DocumentViewer
       doc={doc}
-      total={sources.length}
+      prev={prev}
+      next={next}
       visible={visible}
       onSelect={onSelect}
       extraAction={extraAction}
@@ -495,14 +536,14 @@ function SourcePanel({ sources, selected, visible, onSelect, extraAction }: Sour
 
 type DocumentViewerProps = {
   doc: SourceDoc
-  total: number
+  prev: number | null
+  next: number | null
   visible: boolean
   onSelect: (n: number | null) => void
   extraAction: React.ReactNode
 }
 
-function DocumentViewer({ doc, total, visible, onSelect, extraAction }: DocumentViewerProps) {
-  const contentRef = useRef<HTMLDivElement>(null)
+function DocumentViewer({ doc, prev, next, visible, onSelect, extraAction }: DocumentViewerProps) {  const contentRef = useRef<HTMLDivElement>(null)
   const chunkRef = useRef<HTMLDivElement>(null)
 
   const parts = useMemo(() => {
@@ -595,14 +636,14 @@ function DocumentViewer({ doc, total, visible, onSelect, extraAction }: Document
           <ArtifactAction
             tooltip="Previous source"
             icon={ChevronLeft}
-            disabled={doc.n <= 1}
-            onClick={() => onSelect(doc.n - 1)}
+            disabled={prev === null}
+            onClick={() => onSelect(prev)}
           />
           <ArtifactAction
             tooltip="Next source"
             icon={ChevronRight}
-            disabled={doc.n >= total}
-            onClick={() => onSelect(doc.n + 1)}
+            disabled={next === null}
+            onClick={() => onSelect(next)}
           />
           <ArtifactClose onClick={() => onSelect(null)} />
         </ArtifactActions>
@@ -610,9 +651,7 @@ function DocumentViewer({ doc, total, visible, onSelect, extraAction }: Document
       <ArtifactContent className="px-6">
         <div ref={contentRef}>
         <div className={PROSE}>
-          <ReactMarkdown remarkPlugins={[remarkGfm]} components={DOC_COMPONENTS}>
-            {parts.before}
-          </ReactMarkdown>
+          <DocMarkdown text={parts.before} />
         </div>
         <div
           ref={chunkRef}
@@ -625,17 +664,13 @@ function DocumentViewer({ doc, total, visible, onSelect, extraAction }: Document
             }
             return (
               <div key={i} className={className}>
-                <ReactMarkdown remarkPlugins={[remarkGfm]} components={DOC_COMPONENTS}>
-                  {segment.text}
-                </ReactMarkdown>
+                <DocMarkdown text={segment.text} />
               </div>
             )
           })}
         </div>
         <div className={PROSE}>
-          <ReactMarkdown remarkPlugins={[remarkGfm]} components={DOC_COMPONENTS}>
-            {parts.after}
-          </ReactMarkdown>
+          <DocMarkdown text={parts.after} />
         </div>
         </div>
       </ArtifactContent>
