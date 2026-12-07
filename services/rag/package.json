@@ -15,7 +15,8 @@
     "search:vector": "node --env-file=../../.env src/search-vector.ts",
     "search:hybrid": "node --env-file=../../.env src/search-hybrid.ts",
     "api": "node --env-file=../../.env src/server.ts",
-    "generate:check": "node --env-file=../../.env src/generate-check.ts"
+    "generate:check": "node --env-file=../../.env src/generate-check.ts",
+    "db:backfill-lines": "node --env-file=../../.env src/backfill-lines.ts"
   },
   "dependencies": {
     "express": "^5.3.0",
