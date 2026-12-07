@@ -1,4 +1,5 @@
 export type Source = {
+    chunkId: string;
     file: string;
     heading: string;
     content: string;

@@ -1,6 +1,7 @@
 import type {Source} from "./prompts.ts";
 export type Citation ={
     n: number;
+    chunkId: string;
     file: string;
     heading: string;
 };
@@ -20,7 +21,7 @@ export function findCitations(answer: string, sources: Source[]): Citation[] {
         }
         seen.add(n);
         const source = sources[n-1];
-        citations.push({n, file: source.file, heading: source.heading});
+        citations.push({n, chunkId: source.chunkId, file: source.file, heading: source.heading});
     }
     return citations;
 }

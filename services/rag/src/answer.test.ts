@@ -5,8 +5,8 @@ import type { GenerationProvider } from "./generator.ts";
 import type { Prompt } from "./prompts.ts";
 
 const sources = [
-    { file: "fs.md", heading: "fs.unlink(path, callback)", content: "Removes a file." },
-    { file: "fs.md", heading: "fs.rm(path, options, callback)", content: "Removes files and directories." },
+    { chunkId: "11", file: "fs.md", heading: "fs.unlink(path, callback)", content: "Removes a file." },
+    { chunkId: "12", file: "fs.md", heading: "fs.rm(path, options, callback)", content: "Removes files and directories." },
 ];
 
 function fakeGenerator(text: string) {
@@ -28,7 +28,7 @@ test("sends the built prompt and returns the answer with its cited sources", asy
     assert.equal(fake.prompts[0].user.endsWith("Question: How do I delete a directory?"), true);
     assert.deepEqual(result, {
         answer: "Use fs.rm to remove a directory [2].",
-        sources: [{ n: 2, file: "fs.md", heading: "fs.rm(path, options, callback)" }],
+        sources: [{ n: 2, chunkId: "12", file: "fs.md", heading: "fs.rm(path, options, callback)" }],
         finishReason: "STOP",
         model: "fake-model",
     });

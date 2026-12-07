@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import {buildPrompt, NO_ANSWER} from "./prompts.ts";
 
 const sources = [
-    {file: "fs.md", heading: "fs.unlink(path, callback)", content: "Removes a file."},
-    {file: "fs.md", heading: "fs.rm(path, options, callback)", content: "Removes files and directories."},
+    {chunkId: "11", file: "fs.md", heading: "fs.unlink(path, callback)", content: "Removes a file."},
+    {chunkId: "12", file: "fs.md", heading: "fs.rm(path, options, callback)", content: "Removes files and directories."},
 ];
 
 test("numbers the sources from 1 and puts the question last", () => {
