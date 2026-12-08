@@ -12,7 +12,6 @@ import {
   PanelRightOpen,
   Square,
 } from "lucide-react"
-import mock from "./mock-data.json"
 import { Badge } from "@/components/ui/badge"
 import {
   Breadcrumb,
@@ -53,14 +52,20 @@ import {
   ArtifactTitle,
 } from "@/components/ai-elements/artifact"
 
-type SourceDoc = (typeof mock.sources)[number]
-type Citation = {n: number; file: string; heading:string}
+type Citation = {n: number; chunkId: string; file: string; heading:string}
 type AskResponse = {answer:string; sources: Citation[]}
+type ChunkContext = {
+  chunkId: string
+  file: string
+  heading: string
+  startLine: number
+  endLine: number
+  windowStart: number
+  windowEnd: number
+  text: string
+}
 type Phase = "idle" | "searching" | "streaming" | "done"
-type Segment = { text: string; support: boolean }
 type HastNode = { type: string; value: string | undefined; children: HastNode[] | undefined }
-
-const DOCS: Record<string, string> = mock.docs
 
 const PROSE =
   "prose prose-sm max-w-none prose-code:rounded prose-code:bg-muted prose-code:px-1 prose-code:py-0.5 prose-code:font-normal prose-code:before:content-none prose-code:after:content-none prose-pre:bg-muted prose-pre:text-foreground [&_pre_code]:bg-transparent [&_pre_code]:p-0"
@@ -135,26 +140,16 @@ function cleanMarkdown(text: string): string {
     .replace(/^\[[^\]]+\]:\s.*$/gm, "")
 }
 
-function sliceLines(lines: string[], from: number, to: number): string {
-  return cleanMarkdown(lines.slice(from - 1, to).join("\n"))
-}
-
-// Splits the cited chunk so the supporting lines can get a stronger highlight
-function chunkSegments(lines: string[], doc: SourceDoc): Segment[] {
-  const segments: Segment[] = []
-  let next = doc.chunkRange[0]
-  const ranges = [...doc.supportRanges].sort((a, b) => a[0] - b[0])
-  for (const [from, to] of ranges) {
-    if (from > next) {
-      segments.push({ text: sliceLines(lines, next, from - 1), support: false })
-    }
-    segments.push({ text: sliceLines(lines, from, to), support: true })
-    next = to + 1
+// The window starts at line windowStart of the file, so file line L is lines[L - windowStart]
+function splitWindow(context: ChunkContext) {
+  const lines = context.text.split("\n")
+  const chunkFrom = context.startLine - context.windowStart
+  const chunkTo = context.endLine - context.windowStart + 1
+  return {
+    before: cleanMarkdown(lines.slice(0, chunkFrom).join("\n")),
+    chunk: cleanMarkdown(lines.slice(chunkFrom, chunkTo).join("\n")),
+    after: cleanMarkdown(lines.slice(chunkTo).join("\n")),
   }
-  if (next <= doc.chunkRange[1]) {
-    segments.push({ text: sliceLines(lines, next, doc.chunkRange[1]), support: false })
-  }
-  return segments
 }
 
 export default function App() {
@@ -502,29 +497,10 @@ function SourcePanel({ sources, selected, visible, onSelect, extraAction }: Sour
     next = sources[index + 1].n
   }
 
-  // Temporary until step 5: only the sample documents in mock-data.json can open
-  const doc = mock.sources.find((s) => s.file === citation.file && s.heading === citation.heading)
-  if (doc === undefined) {
-    return (
-      <Artifact className="h-full">
-        <ArtifactHeader>
-          <ArtifactTitle>{citation.file}</ArtifactTitle>
-          <ArtifactActions>
-            {extraAction}
-            <ArtifactClose onClick={() => onSelect(null)} />
-          </ArtifactActions>
-        </ArtifactHeader>
-        <ArtifactContent className="text-muted-foreground flex flex-col items-center justify-center gap-2 text-center text-sm">
-          <FileText className="size-8" />
-          <p>{citation.heading}</p>
-          <p>Document preview is not available yet.</p>
-        </ArtifactContent>
-      </Artifact>
-    )
-  }
   return (
     <DocumentViewer
-      doc={doc}
+      key={citation.chunkId}
+      citation={citation}
       prev={prev}
       next={next}
       visible={visible}
@@ -535,7 +511,7 @@ function SourcePanel({ sources, selected, visible, onSelect, extraAction }: Sour
 }
 
 type DocumentViewerProps = {
-  doc: SourceDoc
+  citation: Citation
   prev: number | null
   next: number | null
   visible: boolean
@@ -543,19 +519,48 @@ type DocumentViewerProps = {
   extraAction: React.ReactNode
 }
 
-function DocumentViewer({ doc, prev, next, visible, onSelect, extraAction }: DocumentViewerProps) {  const contentRef = useRef<HTMLDivElement>(null)
+function DocumentViewer({ citation, prev, next, visible, onSelect, extraAction }: DocumentViewerProps) {
+  const contentRef = useRef<HTMLDivElement>(null)
   const chunkRef = useRef<HTMLDivElement>(null)
+  const [context, setContext] = useState<ChunkContext | null>(null)
+  const [loadError, setLoadError] = useState("")
+
+  // Load the cited chunk and the lines around it. Leaving this source cancels the request
+  useEffect(() => {
+    const current = new AbortController()
+    async function load() {
+      try {
+        const response = await fetch(`/api/chunks/${citation.chunkId}/context`, {
+          signal: current.signal,
+        })
+        if (!response.ok) {
+          throw new Error(`The server answered ${response.status}`)
+        }
+        const data = (await response.json()) as ChunkContext
+        setContext(data)
+      } catch (err) {
+        if (current.signal.aborted) {
+          return
+        }
+        let message = "Could not load this source"
+        if (err instanceof Error) {
+          message = err.message
+        }
+        setLoadError(message)
+      }
+    }
+    load()
+    return () => current.abort()
+  }, [citation.chunkId])
 
   const parts = useMemo(() => {
-    const lines = DOCS[doc.file].split("\n")
-    return {
-      before: sliceLines(lines, 1, doc.chunkRange[0] - 1),
-      chunk: chunkSegments(lines, doc),
-      after: sliceLines(lines, doc.chunkRange[1] + 1, lines.length),
+    if (context === null) {
+      return null
     }
-  }, [doc])
+    return splitWindow(context)
+  }, [context])
 
-  // Scroll to the cited part when a source opens, and again when the panel reopens
+  // Scroll to the cited part once it has loaded, and again when the panel reopens
   useEffect(() => {
     if (!visible) {
       return
@@ -566,7 +571,7 @@ function DocumentViewer({ doc, prev, next, visible, onSelect, extraAction }: Doc
       }
     })
     return () => window.cancelAnimationFrame(frame)
-  }, [doc, visible])
+  }, [parts, visible])
 
   function scrollToTop() {
     if (contentRef.current !== null) {
@@ -596,6 +601,30 @@ function DocumentViewer({ doc, prev, next, visible, onSelect, extraAction }: Doc
     }
   }
 
+  let body: React.ReactNode = <TextShimmer className="text-sm">Loading source…</TextShimmer>
+  if (loadError !== "") {
+    body = <SystemMessage variant="error">{loadError}</SystemMessage>
+  } else if (parts !== null) {
+    body = (
+      <div ref={contentRef}>
+        <div className={PROSE}>
+          <DocMarkdown text={parts.before} />
+        </div>
+        <div
+          ref={chunkRef}
+          className="-mx-3 my-4 scroll-mt-20 rounded-md border-l-2 border-amber-500 bg-amber-50 px-3 py-1"
+        >
+          <div className={PROSE}>
+            <DocMarkdown text={parts.chunk} />
+          </div>
+        </div>
+        <div className={PROSE}>
+          <DocMarkdown text={parts.after} />
+        </div>
+      </div>
+    )
+  }
+
   return (
     <Artifact className="h-full">
       <ArtifactHeader className="items-start gap-2">
@@ -609,11 +638,11 @@ function DocumentViewer({ doc, prev, next, visible, onSelect, extraAction }: Doc
                   onClick={scrollToTop}
                 >
                   <FileText className="size-4" />
-                  {doc.file}
+                  {citation.file}
                 </button>
               </BreadcrumbLink>
             </BreadcrumbItem>
-            {headingParts(doc.heading).map((part, i) => (
+            {headingParts(citation.heading).map((part, i) => (
               <Fragment key={i}>
                 <BreadcrumbSeparator />
                 <BreadcrumbItem className="min-w-0">
@@ -648,32 +677,7 @@ function DocumentViewer({ doc, prev, next, visible, onSelect, extraAction }: Doc
           <ArtifactClose onClick={() => onSelect(null)} />
         </ArtifactActions>
       </ArtifactHeader>
-      <ArtifactContent className="px-6">
-        <div ref={contentRef}>
-        <div className={PROSE}>
-          <DocMarkdown text={parts.before} />
-        </div>
-        <div
-          ref={chunkRef}
-          className="-mx-3 my-4 scroll-mt-20 rounded-md bg-amber-50 px-3 py-1 ring-1 ring-amber-200"
-        >
-          {parts.chunk.map((segment, i) => {
-            let className = PROSE
-            if (segment.support) {
-              className = `${PROSE} -mx-2 rounded border-l-2 border-amber-500 bg-amber-200/60 px-2`
-            }
-            return (
-              <div key={i} className={className}>
-                <DocMarkdown text={segment.text} />
-              </div>
-            )
-          })}
-        </div>
-        <div className={PROSE}>
-          <DocMarkdown text={parts.after} />
-        </div>
-        </div>
-      </ArtifactContent>
+      <ArtifactContent className="px-6">{body}</ArtifactContent>
     </Artifact>
   )
 }
