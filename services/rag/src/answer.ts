@@ -9,6 +9,10 @@ export type Answer = {
     model: string;
 };
 
+export type AnswerEvent = 
+    | {type: "delta"; text: string}
+    | {type: "done"; sources: Citation[]; model: string}
+
 export async function answerQuestion(
     generator: GenerationProvider,
     question: string,
@@ -22,4 +26,19 @@ export async function answerQuestion(
         finishReason: generation.finishReason,
         model: generation.model,
     };
+}
+
+export async function* streamAnswer(
+    generator: GenerationProvider,
+    question: string,
+    sources: Source[],
+    signal: AbortSignal,
+): AsyncGenerator<AnswerEvent>{
+    const prompt = buildPrompt(question, sources);
+    let answer = "";
+    for await (const text of generator.stream(prompt, signal)){
+        answer = answer + text;
+        yield {type: "delta", text};
+    }
+    yield {type: "done", sources: findCitations(answer, sources), model: generator.model};
 }
