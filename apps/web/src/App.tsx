@@ -53,7 +53,7 @@ import {
 } from "@/components/ai-elements/artifact"
 
 type Citation = {n: number; chunkId: string; file: string; heading:string}
-type AskResponse = {answer:string; sources: Citation[]}
+type StreamEvent = {name: string; data: string}
 type ChunkContext = {
   chunkId: string
   file: string
@@ -129,6 +129,32 @@ function linkCitations(text: string): string {
     }
     return `[${numbers.join(",")}](#cite-${numbers.join("-")})`
   })
+}
+
+// One event from the server looks like:
+// event: delta
+// data: {"text":"..."}
+function parseEvent(raw: string): StreamEvent {
+  let name = ""
+  let data = ""
+  for (const line of raw.split("\n")) {
+    const colon = line.indexOf(":")
+    if (colon === -1) {
+      continue
+    }
+    const field = line.slice(0, colon)
+    let value = line.slice(colon + 1)
+    // The space after the colon is optional: "data: x" and "data:x" mean the same
+    if (value.startsWith(" ")) {
+      value = value.slice(1)
+    }
+    if (field === "event") {
+      name = value
+    } else if (field === "data") {
+      data = value
+    }
+  }
+  return { name, data }
 }
 
 // Node's docs use HTML comments, anchors and reference links that only make sense in the full repo
@@ -210,7 +236,7 @@ export default function App() {
     setError("")
     setSelected(null)
     try{
-      const response = await fetch("/api/ask", {
+      const response = await fetch("/api/ask/stream", {
         method: "POST",
         headers: {"Content-Type": "application/json"},
         body: JSON.stringify({ question:q }),
@@ -219,9 +245,25 @@ export default function App() {
       if (!response.ok){
         throw new Error(`The server answered ${response.status}`)
       }
-      const data = (await response.json()) as AskResponse
-      setSources(data.sources)
-      setAnswer(data.answer)
+      if (response.body === null){
+        throw new Error("The server sent no stream")
+      }
+      const reader = response.body.getReader()
+      const decoder = new TextDecoder()
+      let buffer = ""
+      while (true){
+        const chunk = await reader.read()
+        if (chunk.done){
+          break
+        }
+        buffer = buffer + decoder.decode(chunk.value, { stream: true })
+        // Events end with a blank line. The last piece may be cut off, so keep it for the next round
+        const events = buffer.split("\n\n")
+        buffer = events[events.length - 1]
+        for (const raw of events.slice(0, -1)){
+          handleEvent(parseEvent(raw))
+        }
+      }
       setPhase("done")
     } catch(err){
       if (current.signal.aborted){
@@ -233,6 +275,21 @@ export default function App() {
       }
       setError(message)
       setPhase("done")
+    }
+  }
+
+  function handleEvent(event: StreamEvent){
+    if (event.name === "delta"){
+      const data = JSON.parse(event.data) as { text: string }
+      setPhase("streaming")
+      // previous is the newest answer, not the empty one this ask() started with
+      setAnswer((previous) => previous + data.text)
+    } else if (event.name === "done"){
+      const data = JSON.parse(event.data) as { sources: Citation[] }
+      setSources(data.sources)
+    } else if (event.name === "error"){
+      const data = JSON.parse(event.data) as { error: string }
+      throw new Error(data.error)
     }
   }
 
@@ -270,8 +327,9 @@ export default function App() {
             )
           }
         }
+        // While the answer streams, sources are not here yet, so show the plain number
         if (chips.length === 0) {
-          return <span>{children}</span>
+          return <span className="text-muted-foreground">[{children}]</span>
         }
         return <>{chips}</>
       }
@@ -385,7 +443,7 @@ export default function App() {
                       <TextShimmer className="text-sm">Searching…</TextShimmer>
                     )}
                     {answer !== "" && (
-                      <Markdown className={PROSE} components={answerComponents}>
+                      <Markdown key={sources.length} className={PROSE} components={answerComponents}>
                         {linkCitations(answer)}
                       </Markdown>
                     )}
