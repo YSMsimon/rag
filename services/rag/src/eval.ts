@@ -1,7 +1,7 @@
 import {readFile} from "node:fs/promises";
 import pg from "pg";
 import {searchBm25, type SearchResult} from "./bm25.ts";
-import {geminiProvider} from "./embeddings.ts";
+import {providerFromEnv} from "./embeddings.ts";
 import {searchVector} from "./vector-search.ts";
 import { searchHybrid} from "./hybrid.ts";
 
@@ -11,11 +11,13 @@ type Question = { question: string; expected: Expected[]};
 const K = 10;
 const method = process.argv[2] ?? "bm25";
 if(method !== "bm25" && method !== "vector" && method !== "hybrid" ) {
-    throw new Error("usage: pnpm eval [bm25|vector|hybrid]");
+    throw new Error("usage: pnpm eval [bm25|vector|hybrid] <questions.json>");
 }
-const questions: Question[] = JSON.parse(
-    await readFile(new URL("../eval/questions.json", import.meta.url), "utf8"),
-);
+const file = process.argv[3];
+if (file === undefined){
+    throw new Error("usage: pnpm eval [bm25|vector|hybrid] <questions.json>");
+}
+const questions: Question[] = JSON.parse(await readFile(file, "utf8"));
 
 const url = process.env.DATABASE_URL;
 if (!url){
@@ -27,11 +29,7 @@ let search: (question: string) => Promise<SearchResult[]>;
 if (method === "bm25"){
     search = (question) => searchBm25(client, question, K);
 } else{
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey) {
-        throw new Error("GEMINI_API_KEY is not set");
-    }
-    const provider = geminiProvider(apiKey);
+    const provider = providerFromEnv(); 
     if (method === "vector") {
         search = (question) => searchVector(client, provider, question, K);
     } else {

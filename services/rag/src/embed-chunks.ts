@@ -1,19 +1,17 @@
 import pg from "pg";
-import { geminiProvider} from "./embeddings.ts";
+import { providerFromEnv} from "./embeddings.ts";
 
 const url = process.env.DATABASE_URL;
 if (!url) {
     throw new Error("DATABASE_URL is not set");
 }
-const apiKey = process.env.GEMINI_API_KEY;
-if (!apiKey) {
-    throw new Error("GEMINI_API_KEY is not set");
-}
 
 const BATCH = 100;
-const provider = geminiProvider(apiKey);
+const provider = providerFromEnv();
 const client = new pg.Client({ connectionString: url });
 await client.connect();
+console.log(`embedding with ${provider.model} (${provider.dimensions} dimensions)`);
+const started = Date.now();
 
 try{
     let total = 0;
@@ -47,7 +45,8 @@ try{
         total += missing.rows.length;
         console.log(`embedded ${total} chunks`);
     }
-    console.log(`done: ${total} chunks embedded this run`);
+    const seconds = (Date.now() - started) / 1000;
+    console.log(`done: ${total} chunks embedded this run in ${seconds.toFixed(1)} s`);
 } finally {
     await client.end();
 }

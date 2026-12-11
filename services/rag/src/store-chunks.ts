@@ -19,8 +19,7 @@ export async function replaceChunks(
         SELECT $1::bigint, t.chunk_index, t.heading, t.content, t.token_count, t.start_line, t.end_line
         FROM unnest($2::int[], $3::text[], $4::text[], $5::int[], $6::int[], $7::int[])
         AS t(chunk_index, heading, content, token_count, start_line, end_line)
-
-        `,
+        RETURNING id, chunk_index`,
         [
             documentId,
             chunks.map((_, i) =>i),
@@ -31,6 +30,10 @@ export async function replaceChunks(
             chunks.map((c) => c.endLine)
         ],
     );
+
+    if (inserted.rows.length !== chunks.length){
+        throw new Error(`inserted ${chunks.length} chunks but got ${inserted.rows.length} ids back`);
+        }
     const termList: string[] = [];
     const chunkIds: string[] = [];
     const tfs: number[] = [];
