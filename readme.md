@@ -1,54 +1,53 @@
 # RAG
 
-A search engine for documents, written in TypeScript. It has keyword search (BM25),
-vector search, and hybrid search that combines the two. Answers with citations (the
-"generation" in RAG) come next.
+A retrieval-augmented generation system written in TypeScript. It has keyword search
+(BM25), vector search, and hybrid search that combines the two, plus answers with
+citations that stream into a chat UI. Embeddings come from either a **local model
+served by llama.cpp** or the **Gemini API**, chosen in `.env`.
 
 The project is **experiment-driven**. Every stage of the pipeline (chunking, embeddings,
 retrieval, reranking) has several options, and an evaluation set scores each one, so
 every design choice is backed by a number.
 
-It includes tokenizing, indexing, BM25 ranking, embeddings (Gemini), vector search,
-rank fusion and an evaluation harness, plus a backend service with authentication and
-JWTs.
+It includes tokenizing, indexing, BM25 ranking, embeddings, vector search, rank fusion,
+cited and streamed answers, a chat frontend and an evaluation harness, plus a backend
+service with authentication and JWTs.
+
+> Status (2026-12-11): corpus switched to **QASPER** (NLP research papers with
+> human-written questions). BM25 baseline measured on the full test split. Local
+> embeddings with llama.cpp in progress; vector and hybrid scores come next, then the
+> reranker ladder. Backend auth paused.
 
 ## Why hybrid?
 
-Real queries against the test corpus (the Node.js API docs), keyword search only:
-
-| Query | Expected | Got (BM25) | Why |
-|---|---|---|---|
-| `ERR_INVALID_ARG_TYPE` | the `ERR_INVALID_ARG_TYPE` error section | ✅ #1: the `ERR_INVALID_ARG_TYPE` section | keyword search is best at exact names |
-| `unlink a file` | `fs.unlink` | ✅ #1: `fs.unlink(path, callback)` | the query uses the same word as the docs, "unlink" |
-| `how do I delete a file` | `fs.unlink` or `fs.rm` | ❌ #1: `zipFile.deleteSync()`, which deletes something inside a zip file. `fs.unlink` and `fs.rm` aren't in the top 10 | the docs say "removes a file", never "delete" |
-
-Keyword search only matches the words you typed. Semantic (vector) search compares
-meaning, so "delete a file" can land near "removes a file", but it can blur exact
-names like `ERR_INVALID_ARG_TYPE`. This project runs both and merges the rankings.
-
-> Status (2026-12-05): search engine and search API done. Now: answers with citations
-> (`POST /ask` with Gemini) for a working end-to-end demo, then experiments on search
-> quality. Backend auth paused after refresh-token storage. Test corpus: the Node.js
-> API docs, 70 Markdown files, 5,780 chunks.
+Keyword search only matches the words you typed. It is best at exact names (a dataset,
+a model, an error code) and misses a passage that says the same thing in other words.
+Vector search compares meaning, so a question can land near a passage with no word in
+common, but it can blur exact names. This project runs both and merges the rankings,
+and the eval measures whether the merge beats each one alone.
 
 ## What works today
 
 | Area | Status |
 |---|---|
 | Ingest a folder of Markdown files into Postgres | ✅ |
-| Chunking | ✅ |
+| Chunking by headings, with line ranges | ✅ |
 | Own tokenizer + inverted index + BM25 | ✅ |
-| Embeddings (Gemini `gemini-embedding-2`) | ✅ code done; corpus partly embedded (free-tier daily limit) |
+| Embeddings, local: llama.cpp `llama-server` with Qwen3-Embedding-0.6B | ✅ code done; corpus embedding in progress |
+| Embeddings, hosted: Gemini API `gemini-embedding-2` | ✅ code done; free tier has a daily cap |
 | Vector search (dot product in SQL) | ✅ |
 | Hybrid search (Reciprocal Rank Fusion) | ✅ |
-| Evaluation harness (recall@k, MRR) | ✅ |
-| RAG search API: `POST /search` | ✅ |
-| Backend: signup, login, password hashing, JWT access tokens, auth middleware, `GET /me` | ✅ |
-| Experiments: TF-IDF and BM25 in Python on toy examples | 🚧 in progress |
-| Answers with citations: `POST /ask` (Gemini) | ⏳ next |
-| Groundedness eval | ⏳ planned |
-| Bigger eval set + benchmark of every retrieval option | ⏳ after the demo |
-| Rerankers | ⏳ planned |
+| Answers with citations: `POST /ask` (Gemini) | ✅ |
+| Streamed answers: `POST /ask/stream` (server-sent events) | ✅ |
+| Chat UI: streamed answers, citation chips, source viewer with the cited lines highlighted | ✅ |
+| QASPER converter (Python): papers to Markdown, questions to an eval file | ✅ |
+| Evaluation harness (recall@k, MRR) on any questions file | ✅ |
+| BM25 baseline on QASPER | ✅ |
+| Vector and hybrid scores on QASPER | 🚧 waiting on the embedding run |
+| Reranker ladder | ⏳ next |
+| Answer eval + groundedness check | ⏳ planned |
+| Local answer generation with llama.cpp | ⏳ planned |
+| Backend: signup, login, password hashing, JWT access tokens, auth middleware, `GET /me` | ✅ (not wired to the chat yet) |
 | Backend: refresh tokens, logout | ⏸ paused |
 
 ## The pipeline
@@ -63,111 +62,131 @@ question → retrieval → reranker → answer with citations → groundedness c
   compares vectors that were computed ahead of time.
 - **Reranker** reads only the top candidates, more carefully, and puts the best ones
   first.
-- **Answer** gives the best few chunks to an LLM, which answers and cites them.
+- **Answer** gives the best few chunks to an LLM, which answers and cites them. The
+  answer streams to the browser as it is written.
 - **Groundedness check** tests that every claim in the answer is backed by a cited
   chunk.
 
+## Two embedding providers
+
+The embedding model is picked in one place, `providerFromEnv()`, from
+`EMBEDDING_PROVIDER` in `.env`. The API server, the eval and `db:embed` all call it, so
+queries are always embedded by the same model as the stored chunks.
+
+| | `EMBEDDING_PROVIDER=llama` | `EMBEDDING_PROVIDER=gemini` |
+|---|---|---|
+| Runs on | this machine: `llama-server` from llama.cpp (`infra/llama/`) | Google's hosted Gemini API |
+| Model | Qwen3-Embedding-0.6B, GGUF, 8-bit (Q8_0) | `gemini-embedding-2` |
+| Needs | `LLAMA_EMBED_URL` and the server running | `GEMINI_API_KEY` |
+| Limits | only the hardware | free tier caps requests per day |
+| Query text | `Instruct: … Query: <question>` | `task: search result \| query: <question>` |
+| Chunk text | heading path, blank line, content | `title: <heading path> \| text: <content>` |
+
+Vectors are stored per model and dimension count, so both sets live side by side and
+vector search only reads the set that matches the current provider. Answers come from
+the Gemini API either way; a local answer model is on the roadmap.
+
 ## Experiments
 
-Each experiment asks one question (for example, "does length normalization help on
-this corpus?"), changes one thing, and reports the score on the same test questions.
-The experiments live in `experiments/`, written in Python (numpy, scikit-learn,
-Jupyter notebooks), separate from the TypeScript service.
+Each experiment asks one question (for example, "does the instruction prefix help the
+local model?"), changes one thing, and reports the score on the same test questions.
+The Python side lives in `experiments/` (numpy, scikit-learn, Jupyter notebooks, the
+dataset converter), separate from the TypeScript service.
 
 ### What gets compared
 
 | Stage | Options | Built |
 |---|---|---|
-| Chunking | current size, smaller, much smaller | current size |
-| Embeddings | Gemini, a local open-source model | Gemini |
+| Chunking | by heading (current), smaller sizes | by heading |
+| Embeddings | llama.cpp (Qwen3-Embedding), Gemini | both |
 | Retrieval | BM25, TF-IDF, vector, hybrid (RRF) | BM25, vector, hybrid |
-| Reranker | none, or one of the options below | none |
+| Reranker | none, or a step of the ladder below | none |
 
 Running the combinations (a factorial experiment) also shows interactions, for example
-whether a reranker helps more with small chunks than with large ones.
+whether a reranker helps more with one embedding model than the other.
 
 ### Method
 
-- **Eval set:** questions with a known answer (the file and section that answers
-  them). Growing from 10 to 30+ questions.
-- **Train / test split:** settings such as BM25's `k1` and `b` are tuned on the train
-  questions only. Every option is reported on the same test questions, so a setting
-  can't look good just because it was tuned on the questions it is scored on.
-- **Metrics:** recall@1, recall@5, recall@10, MRR, and time per query. Groundedness
-  once answers exist.
-- **Two rounds:** first change one stage at a time from the baseline, then run the full
-  grid on the options that helped.
-- **Quota:** query embeddings are saved, so repeat runs don't spend API quota.
+- **Eval set: [QASPER](https://arxiv.org/abs/2105.03011).** Questions written by
+  people about NLP research papers, with the paragraphs that hold the answer marked.
+  The converter turns each paper into Markdown and labels each question with the
+  section(s) those paragraphs are in. Questions whose only evidence is a table or
+  figure are skipped. Each question names its paper, because QASPER questions are
+  about one paper.
+- **Dev / test split:** settings such as BM25's `k1` and `b` are tuned on QASPER's dev
+  split only, and every option is reported on the test split, so a setting can't look
+  good just because it was tuned on the questions it is scored on.
+- **Metrics:** recall@1, recall@5, recall@10, MRR, and time per query. Answer quality
+  and groundedness once those evals exist.
+- **Noise:** with $N$ questions and a recall of $p$, the standard error is
+  $\sqrt{p(1-p)/N}$. With the full test split that is under $0.015$, so small
+  differences between options are measurable.
 
-### Results
-
-| Chunking | Embeddings | Retrieval | Reranker | recall@1 | recall@5 | recall@10 | MRR |
-|---|---|---|---|---|---|---|---|
-| current | – | BM25 | none | 0.40 | 0.60 | 0.60 | 0.50 |
-| current | – | TF-IDF | none | TBD | TBD | TBD | TBD |
-| current | Gemini | vector | none | TBD | TBD | TBD | TBD |
-| current | Gemini | hybrid | none | TBD | TBD | TBD | TBD |
-
-Scored on 10 questions so far. Rows fill in as experiments finish.
-
-### Reranking options (planned)
+### Reranker ladder (planned)
 
 Retrieval looks at every chunk, so it can't read closely. A reranker only looks at the
-top candidates, so it can afford to be slower and more careful.
+top candidates, so it can afford to be slower and more careful. Each step is trained on
+QASPER's train split and reported on the test split.
 
-| Option | How it works | Why try it |
+| Step | Reranker | What it shows |
 |---|---|---|
-| Own logistic regression | learns a weight for each feature: BM25 score, vector score, ranks, heading match, chunk length | ML from scratch; the weights show which signal matters most |
-| LightGBM (`lambdarank`) | gradient-boosted trees trained to rank | the standard learning-to-rank tool |
-| Open-source cross-encoder | a pre-trained model reads the question and the chunk together and scores the pair | usually the biggest gain; runs locally |
-| Cohere Rerank | hosted reranking API | a strong commercial baseline |
-| Gemini as reranker | the LLM ranks or scores the candidates | no training needed; costs quota |
-| Logistic regression + cross-encoder score | the cross-encoder score becomes one more feature | combines both |
-| Fine-tuned cross-encoder (PyTorch) | a small pre-trained model trained further on this corpus, using questions an LLM writes for each chunk | real model training |
+| 1 | none (hybrid only) | the baseline |
+| 2 | own logistic regression on score features: BM25 score, vector score, ranks, heading match, chunk length | how far reweighting the existing signals goes; the weights show which signal matters |
+| 3 | small neural network (PyTorch) on the same features | whether a non-linear model helps |
+| 4 | off-the-shelf cross-encoder, served by llama.cpp | what reading the question and the chunk together adds |
+| 5 | small BERT-style cross-encoder fine-tuned on QASPER pairs (PyTorch on the Apple GPU), with hard negatives from this project's own search | whether adapting it to the data beats step 4 |
 
 ## Architecture
 
 ### Now
 
 ```text
-client ──HTTP──▶ backend :3000      auth (signup, login, JWT, GET /me)
-                     └──▶ Postgres, schema "backend"
+browser ──▶ web app :5173 (React + Vite) ──/api──▶ RAG service :3001
+                                                    ├──▶ Postgres, schema "rag"
+                                                    ├──▶ embeddings: llama-server :8081 (local)
+                                                    │               or Gemini API
+                                                    └──▶ Gemini API (answers)
 
-client ──HTTP──▶ RAG service :3001  search (BM25, vector, hybrid)
-                     ├──▶ Postgres, schema "rag"
-                     └──▶ Gemini embeddings (query embedding)
+backend :3000 (auth; not wired to the web app yet) ──▶ Postgres, schema "backend"
 ```
 
 One Postgres server, **one schema and one database role per service**. The backend
 role cannot read the `rag` schema.
 
-### Planned
-
-The pipeline image above shows how search works. This one shows the services and the
-infrastructure around them.
+### Services and what comes next
 
 ![Architecture Diagram](docs/architecture.jpg)
 
-## How the search works
+## How it works
 
 1. **Ingest:** read files, hash their content, upsert into `rag.documents`
    (unchanged files are skipped, deleted files are removed), all in one transaction.
 2. **Chunk:** split by headings (keeping the heading path), never inside a code fence,
-   strip HTML comments, pack paragraphs into chunks.
+   strip HTML comments, pack paragraphs into chunks, and store each chunk's line range.
 3. **Tokenize + index:** lowercase, split on Unicode letters/numbers, index camelCase
    parts *and* the whole word, small stop list. Store `(term, chunk, tf)` postings in
    `rag.chunk_terms`.
 4. **BM25:** ranks chunks for the query in one SQL query. Rare words count more than
    common ones, repeating a word helps less and less, and long chunks are discounted so
    they don't win just by containing more words.
-5. **Embed:** each chunk as `title: {heading} | text: {content}`, normalized to length 1.
-   Queries are embedded with a search-query prefix.
-6. **Vector search:** dot product against every vector (exact, brute force).
-7. **Hybrid:** merge the two rankings with Reciprocal Rank Fusion:
+5. **Embed:** each chunk with the provider from `.env` (see the table above),
+   normalized to length 1. Queries get the provider's query prefix.
+6. **Vector search:** dot product against every vector of the current model (exact,
+   brute force).
+7. **Hybrid:** merge the two rankings with Reciprocal Rank Fusion, where $k$ is a
+   smoothing constant:
 
 $$
-\text{score}(c) = \sum_{\text{ranking } r} \frac{1}{60 + \text{rank}_r(c)}
+\text{score}(c) = \sum_{\text{ranking } r} \frac{1}{k + \text{rank}_r(c)}
 $$
+
+8. **Answer:** the top chunks go into the prompt as numbered sources. The model answers
+   and cites them as `[n]`; citations are parsed and checked against the sources.
+9. **Stream:** `POST /ask/stream` sends server-sent events: `delta` for each piece of
+   text, `done` with the cited sources, `error` if something fails mid-stream. Pressing
+   Stop in the UI aborts the request to the model too.
+10. **Source viewer:** `GET /chunks/:id/context` returns a cited chunk with the lines
+    around it, and the UI highlights the chunk's lines.
 
 ## Backend auth (paused)
 
@@ -177,11 +196,11 @@ $$
 | `POST /auth/login` | `{ email, password }` | `200` `{ accessToken, tokenType, expiresIn, user }` | `400`, `401` |
 | `GET /me` | header `Authorization: Bearer <token>` | `200` user | `401` |
 
-- **Passwords:** scrypt with a random salt per user, constant-time comparison. Minimum
-  15 characters, maximum 256, never trimmed.
+- **Passwords:** scrypt with a random salt per user, constant-time comparison, never
+  trimmed.
 - **Login errors are generic** ("invalid email or password"), and an unknown email
   still runs a dummy hash so response time doesn't reveal which emails exist.
-- **JWT:** HS256 via `node:crypto`, 15-minute expiry. The signature is checked before
+- **JWT:** HS256 via `node:crypto`, short expiry. The signature is checked before
   anything is parsed.
 - **Auth middleware:** every failure (missing, forged, expired) gets the same `401`.
   `GET /me` checks the database too, because a token stays valid after its user is
@@ -191,23 +210,26 @@ $$
 
 ## Roadmap
 
-**Answers (now: the end-to-end demo)**
-- [ ] `POST /ask`: one Gemini call over the best chunks, answer with citations
-- [ ] Simple answer check on the eval questions: does the answer cite the right section?
-- [ ] Groundedness eval: every claim backed by a cited chunk
-- [ ] Stream answers: gRPC server streaming (RAG → backend), SSE (backend → browser)
-
-**Search quality (after the demo)**
-- [ ] TF-IDF and BM25 in Python, first on toy examples, then on the real corpus
-- [ ] Finish embedding the corpus
-- [ ] Grow the eval set to 30+ questions, with a train / test split
-- [ ] Benchmark BM25, TF-IDF, vector and hybrid on the test split
-- [ ] Tune BM25's `k1` and `b` with a grid search on the train split
+**Search quality (now)**
+- [x] QASPER corpus: converter, papers as Markdown, test questions with section labels
+- [x] BM25 baseline on the QASPER test split
+- [x] Local embeddings with llama.cpp; provider chosen from `.env`
+- [ ] Vector and hybrid scores, llama.cpp and Gemini
+- [ ] Instruction prefix vs none for local query embeddings
+- [ ] Save every eval run (metrics and per-question ranks) to a file
+- [ ] QASPER dev split: tune BM25's `k1` and `b` with a grid search
+- [ ] Reranker ladder: logistic regression → PyTorch network → cross-encoder → fine-tuned cross-encoder
 - [ ] Chunking experiments
-- [ ] A local open-source embedding model (SBERT) vs Gemini
-- [ ] Rerankers: logistic regression, LightGBM, cross-encoder, Cohere, Gemini
+- [ ] TF-IDF in Python on the real corpus
 
-**Scale**
+**Answers**
+- [x] `POST /ask`: one Gemini call over the best chunks, answer with citations
+- [x] Stream answers over server-sent events; chat UI with citation chips and a source viewer
+- [ ] Answer eval against QASPER's reference answers
+- [ ] Groundedness eval: every claim backed by a cited chunk
+- [ ] Local answer generation with llama.cpp, compared with Gemini on speed and quality
+
+**Scale (later)**
 - [ ] IVF index (own k-means), measured as speed vs recall against exact search;
       compare with pgvector
 - [ ] Upload endpoint + background worker + job queue; PDF support; more connectors
@@ -221,18 +243,18 @@ $$
 - [ ] gRPC to the RAG service
 - [ ] Per-user rate limiting
 - [ ] Sign in with Google (OAuth 2.0 / OpenID Connect)
-- [ ] Optional: TOTP two-factor codes, API keys
 
-**Infrastructure and frontend (after answers work)**
+**Infrastructure (later)**
 - [ ] CI: typecheck + tests on every push
 - [ ] Redis, Kafka
 - [ ] Kubernetes (kind locally, then Helm, then a cloud cluster), GitOps with Argo CD
 - [ ] Monitoring: metrics, logs, traces
-- [ ] Web frontend: search box, results with sources, streamed answers
 
 ## Getting started
 
-Requirements: Node.js 26+, pnpm 10, Docker. For the experiments: Python 3.12+ and uv.
+Requirements: Node.js 26+, pnpm 10, Docker, Python 3.12+ and uv. For local embeddings:
+llama.cpp (`brew install llama.cpp`). For answers (and Gemini embeddings): a Gemini API
+key.
 
 ```bash
 git clone https://github.com/YSMsimon/rag.git
@@ -255,47 +277,59 @@ cd services/rag && pnpm db:migrate
 cd ../backend && pnpm db:migrate
 ```
 
-Get the test corpus (Node.js API docs) and index it:
+Get QASPER, convert it and index it:
 
 ```bash
-git clone --depth 1 https://github.com/nodejs/node /tmp/node
-mkdir -p services/rag/data/node-api
-cp /tmp/node/doc/api/*.md services/rag/data/node-api/
-cd services/rag
-pnpm db:ingest node-api data/node-api
-pnpm db:embed               # free tier has a daily limit; safe to re-run
+mkdir -p services/rag/data/raw/qasper && cd services/rag/data/raw/qasper
+curl -L -o qasper-test.tgz https://qasper-dataset.s3.us-west-2.amazonaws.com/qasper-test-and-evaluator-v0.3.tgz
+tar -xzf qasper-test.tgz
+cd ../../../../../experiments
+uv sync
+uv run python convert/qasper.py ../services/rag/data/raw/qasper/qasper-test-v0.3.json ../services/rag/data/qasper ../services/rag/eval/qasper-test.json
+cd ../services/rag
+pnpm db:ingest qasper data/qasper
 ```
 
-Search from the command line:
+Embed the chunks. For the local model, follow `infra/llama/README.md` to download the
+model, set `EMBEDDING_PROVIDER=llama` and `LLAMA_EMBED_URL` in `.env`, then:
 
 ```bash
-pnpm search:bm25 how do I delete a file
-pnpm search:hybrid how do I delete a file
-pnpm eval hybrid
+../../infra/llama/embed.sh  # in its own terminal; keep it running
+pnpm db:embed               # embeds only chunks that are missing; safe to re-run
 ```
 
-Run the APIs (one terminal each):
+For Gemini instead, set `EMBEDDING_PROVIDER=gemini` and run `pnpm db:embed` (the free
+tier has a daily limit).
+
+Search and evaluate from the command line:
+
+```bash
+pnpm search:bm25 how big is the AntiScam dataset
+pnpm search:hybrid how big is the AntiScam dataset
+pnpm eval bm25 eval/qasper-test.json | tail -5
+pnpm eval hybrid eval/qasper-test.json | tail -5
+```
+
+Run the chat (one terminal each; the embedding server too, if the provider is `llama`):
 
 ```bash
 cd services/rag && pnpm api       # http://127.0.0.1:3001
-cd services/backend && pnpm api   # http://127.0.0.1:3000
+cd apps/web && pnpm dev           # http://localhost:5173
 ```
 
+Or call the API directly:
+
 ```bash
-curl -X POST http://127.0.0.1:3001/search \
+curl -N -X POST http://127.0.0.1:3001/ask/stream \
   -H 'Content-Type: application/json' \
-  -d '{"query": "how do I delete a file", "limit": 5}'
+  -d '{"question": "In the paper \"End-to-End Trainable Non-Collaborative Dialog System\": How big is the ANTISCAM dataset?"}'
 ```
 
-Run the experiments:
+The backend runs separately (`cd services/backend && pnpm api`, http://127.0.0.1:3000)
+and is not needed for the chat.
 
-```bash
-cd experiments
-uv sync                     # creates experiments/.venv from uv.lock
-```
-
-Then open a notebook (for example `experiments/tfidf/tfidf.ipynb`) in VS Code and
-choose the `experiments/.venv` kernel.
+Run the notebooks: open one (for example `experiments/tfidf/tfidf.ipynb`) in VS Code
+and choose the `experiments/.venv` kernel.
 
 Tests: `pnpm test` inside each service, `pnpm typecheck` at the root.
 
@@ -303,18 +337,25 @@ Tests: `pnpm test` inside each service, `pnpm typecheck` at the root.
 
 ```text
 compose.yaml                     Postgres 18
-infra/postgres/init/             creates the backend role + schema on first start
+infra/
+  postgres/init/                 creates the backend role + schema on first start
+  llama/                         llama-server script and setup for local embeddings
+                                 (models/ is gitignored)
 services/
   rag/
     migrations/                  documents, chunks, chunk_terms, chunk_embeddings
-    eval/questions.json          evaluation set
+    eval/qasper-test.json        evaluation set (generated by the converter)
     src/                         ingest, chunker, tokenizer, bm25, embeddings,
-                                 vector-search, hybrid, eval, app (API)
+                                 vector-search, hybrid, eval, prompts, citations,
+                                 generator, answer, app (API)
   backend/
     migrations/                  users, refresh_tokens
     src/                         password, jwt, auth-middleware, app (API)
-experiments/                     Python experiments, one shared environment
-  pyproject.toml, uv.lock        dependencies (numpy, scikit-learn)
+apps/
+  web/                           chat UI: React, Vite, Tailwind, shadcn/ui, prompt-kit
+experiments/                     Python, one shared environment
+  pyproject.toml, uv.lock        dependencies
+  convert/qasper.py              QASPER to Markdown + eval questions
   tfidf/tfidf.ipynb              TF-IDF on toy sentences
   bm25/bm25.ipynb                BM25 on toy sentences
 docs/                            diagrams
