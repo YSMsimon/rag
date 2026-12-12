@@ -6,3 +6,4 @@ services/rag/data/*
 __pycache__/
 .ipynb_checkpoints/
 infra/llama/models/
+experiments/learn/*.png
