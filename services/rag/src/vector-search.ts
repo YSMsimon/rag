@@ -7,13 +7,17 @@ export async function searchVector(
     provider: EmbeddingProvider,
     query: string,
     limit = 10,
+    source: string | null = null,
 ): Promise<SearchResult[]> {
     const queryVector = await provider.embedQuery(query);
     const result = await client.query<SearchResult>(
         `WITH scores AS (
         SELECT e.chunk_id, (SELECT sum( a*b) FROM unnest(e.embedding, $1::real[]) AS t(a, b))::float8 AS score
         FROM rag.chunk_embeddings e
-        WHERE e.model = $2 AND e.dimensions = $3
+        JOIN rag.chunks c ON c.id = e.chunk_id
+        JOIN rag.documents d ON d.id = c.document_id
+        JOIN rag.sources src ON src.id = d.source_id
+        WHERE e.model = $2 AND e.dimensions = $3 AND ($5::text IS NULL OR src.name = $5::text)
         ORDER BY score DESC
         LIMIT $4
         )
@@ -21,7 +25,7 @@ export async function searchVector(
         FROM scores s
         JOIN rag.chunks c ON c.id = s.chunk_id
         JOIN rag.documents d ON d.id = c.document_id
-        ORDER BY s.score DESC`, [queryVector, provider.model, provider.dimensions, limit],
+        ORDER BY s.score DESC`, [queryVector, provider.model, provider.dimensions, limit, source],
     );
     return result.rows;
 }

@@ -18,6 +18,11 @@ if (file === undefined){
     throw new Error("usage: pnpm eval [bm25|vector|hybrid] <questions.json>");
 }
 const questions: Question[] = JSON.parse(await readFile(file, "utf8"));
+let source: string | null = null;
+if (process.argv[4] !== undefined) {
+    source = process.argv[4];
+}
+
 
 const url = process.env.DATABASE_URL;
 if (!url){
@@ -27,13 +32,13 @@ if (!url){
 const client = new pg.Client({ connectionString: url });
 let search: (question: string) => Promise<SearchResult[]>;
 if (method === "bm25"){
-    search = (question) => searchBm25(client, question, K);
+    search = (question) => searchBm25(client, question, K, source);
 } else{
     const provider = providerFromEnv(); 
     if (method === "vector") {
-        search = (question) => searchVector(client, provider, question, K);
+        search = (question) => searchVector(client, provider, question, K, source);
     } else {
-        search = (question) => searchHybrid(client, provider, question, K);
+        search = (question) => searchHybrid(client, provider, question, K, source);
     }
 }
 await client.connect();
@@ -58,7 +63,7 @@ const recallAt = (k: number) =>
     ranks.filter((rank) => rank > 0 && rank <= k).length / ranks.length;
 const mrr = ranks.reduce((sum, rank) => sum + (rank > 0 ? 1 /rank : 0), 0) / ranks.length;
 
-console.log(`\n${method}: ${ranks.length} questions`);
+console.log(`\n${method}: ${ranks.length} questions, source ${source}`);
 console.log(`recall@1  ${recallAt(1).toFixed(2)}`);
 console.log(`recall@5  ${recallAt(5).toFixed(2)}`);
 console.log(`recall@10 ${recallAt(10).toFixed(2)}`);

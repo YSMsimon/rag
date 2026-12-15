@@ -16,6 +16,7 @@ export async function searchBm25(
     client: pg.ClientBase,
     query: string,
     limit = 10,
+    source: string | null = null,
 ): Promise<SearchResult[]> {
     const terms = [...new Set(tokenize(query))];
     if (terms.length === 0){
@@ -23,13 +24,21 @@ export async function searchBm25(
     }
     const result = await client.query<SearchResult>(
 `WITH
+      scope AS (
+          SELECT c.id, c.token_count
+          FROM rag.chunks c
+          JOIN rag.documents d ON d.id = c.document_id
+          JOIN rag.sources src ON src.id = d.source_id
+          WHERE $5::text IS NULL OR src.name = $5::text
+        ),
        stats AS (
          SELECT count(*)::float8 AS n_chunks, avg(token_count)::float8 AS avgdl
-         FROM rag.chunks
+         FROM scope
        ),
        idf AS (
          SELECT ct.term, ln((stats.n_chunks - count(*) + 0.5) / (count(*) + 0.5) + 1) AS idf
          FROM rag.chunk_terms ct
+         JOIN scope ON scope.id = ct.chunk_id
          CROSS JOIN stats
          WHERE ct.term = ANY($1::text[])
          GROUP BY ct.term, stats.n_chunks
@@ -38,11 +47,11 @@ export async function searchBm25(
          SELECT ct.chunk_id,
                 sum(
                   idf.idf * (ct.tf * ($2::float8 + 1))
-                  / (ct.tf + $2::float8 * (1 - $3::float8 + $3::float8 * c.token_count / stats.avgdl))
+                  / (ct.tf + $2::float8 * (1 - $3::float8 + $3::float8 * scope.token_count / stats.avgdl))
                 ) AS score
          FROM rag.chunk_terms ct
          JOIN idf ON idf.term = ct.term
-         JOIN rag.chunks c ON c.id = ct.chunk_id
+         JOIN scope ON scope.id = ct.chunk_id
          CROSS JOIN stats
          GROUP BY ct.chunk_id
          ORDER BY score DESC
@@ -52,7 +61,7 @@ export async function searchBm25(
      FROM scores s
      JOIN rag.chunks c ON c.id = s.chunk_id
      JOIN rag.documents d ON d.id = c.document_id
-     ORDER BY s.score DESC`,[terms, K1, B, limit],
+     ORDER BY s.score DESC`,[terms, K1, B, limit, source],
     );
     return result.rows;
 }
