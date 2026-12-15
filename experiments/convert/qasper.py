@@ -65,6 +65,19 @@ def evidence_sections(qa: dict, where: dict[str, str]) -> list[str]:
     return sections
 
 
+def evidence_paragraphs(qa: dict, where: dict[str, str]) -> list[str]:
+    """The evidence paragraphs themselves, from every annotator's answer, for training labels."""
+    paragraphs = []
+    for answer in qa["answers"]:
+        for text in answer["answer"]["evidence"]:
+            text = text.strip()
+            if text.startswith("FLOAT SELECTED"):
+                continue
+            if text in where and text not in paragraphs:
+                paragraphs.append(text)
+    return paragraphs
+
+
 def reference_answer(qa: dict) -> str:
     """The first annotator's answer as plain text, kept for the answer eval later."""
     for answer in qa["answers"]:
@@ -107,9 +120,11 @@ def main() -> None:
             for section in sections:
                 expected.append({"file": file, "heading": section})
             questions.append({
-               "question": f'In the paper "{paper["title"]}": {qa["question"].strip()}',
+                "id": qa["question_id"],
+                "question": f'In the paper "{paper["title"]}": {qa["question"].strip()}',
                 "answer": reference_answer(qa),
                 "expected": expected,
+                "evidence": evidence_paragraphs(qa, where),
             })
 
     out = Path(sys.argv[3])
