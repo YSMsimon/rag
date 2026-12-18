@@ -8,6 +8,7 @@ import type {GenerationProvider} from "./generator.ts";
 import type {Source} from "./prompts.ts";
 import {getSources} from "./sources.ts";
 import {getChunkContext} from "./context.ts";
+import {pickTop, RERANK_CANDIDATES, type RerankProvider} from "./reranker.ts";
 
 const SearchBody = z.object({
     query: z.string().trim().min(1).max(1000),
@@ -27,16 +28,33 @@ const ContextQuery = z.object({
     around: z.coerce.number().int().min(0).max(10).default(2),
 });
 
-export function createApp(pool: pg.Pool, provider: EmbeddingProvider, generator: GenerationProvider){
+export function createApp(pool: pg.Pool, provider: EmbeddingProvider, generator: GenerationProvider, reranker: RerankProvider | null,){
     const app = express();
     app.use(express.json());
-    async function findSources(question: string, limit: number): Promise<Source[]> {
+    
+    async function searchSources(question: string, count: number): Promise<Source[]> {
         const client = await pool.connect();
         try{
-            const results = await searchHybrid(client, provider, question, limit);
+            const results = await searchHybrid(client, provider, question, count);
             return await getSources(client, results.map((result) => result.chunk_id));
         }finally{
             client.release();
+        }
+    }
+
+    async function findSources(question: string, limit: number): Promise<Source[]> {
+        if (reranker === null){
+            return searchSources(question, limit);
+        }
+        const candidates = await searchSources(question, RERANK_CANDIDATES);
+        const start = Date.now();
+        try{
+            const scores = await reranker.score(question, candidates.map((source) => source.content));
+            console.log(`reranked ${candidates.length} chunks in ${Date.now() - start} ms`);
+            return pickTop(candidates, scores, limit);
+        }catch(error){
+            console.error("reranker failed, using the hybrid order:", error);
+            return candidates.slice(0, limit);
         }
     }
 

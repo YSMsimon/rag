@@ -20,7 +20,7 @@ try{
             `UPDATE rag.chunks c
             SET start_line = t.start_line, end_line = t.end_line
             FROM unnest($2::int[], $3::text[], $4::int[], $5::int[])
-            AS t(chunk_index, content, start_line, end_line)
+            AS t(chunk_index,z content, start_line, end_line)
             WHERE c.document_id = $1
             AND c.chunk_index = t.chunk_index
             AND c.content = t.content
