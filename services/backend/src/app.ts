@@ -4,6 +4,7 @@ import {z } from "zod";
 import {hashPassword, verifyPassword} from "./password.ts";
 import { ACCESS_TOKEN_SECONDS, signToken} from "./jwt.ts";
 import {requireAuth} from "./auth-middleware.ts";
+import {hashRefreshToken, newRefreshToken, readCookie, REFRESH_COOKIE, REFRESH_TOKEN_DAYS} from "./refresh-token.ts";
 
 const Email = z.string().trim().toLowerCase().max(254).pipe(z.email());
 
@@ -22,6 +23,26 @@ const DUMMY_HASH = await hashPassword("dummy password");
 export function createApp(pool: pg.Pool, jwtSecret: string){
     const app = express();
     app.use(express.json());
+
+    async function issueRefreshToken(res: Response, userId: string){
+        const token = newRefreshToken();
+        await pool.query(
+            `INSERT INTO backend.refresh_tokens (user_id, token_hash, expires_at)
+            VALUES ($1, $2, now() + make_interval(days => $3)),
+            `, [userId, hashRefreshToken(token), REFRESH_TOKEN_DAYS]
+        );
+        res.cookie(REFRESH_COOKIE, token, {
+            httpOnly: true,
+            sameSite: "strict",
+            secure: process.env.NODE_ENV === "production",
+            path: "/",
+            maxAge: REFRESH_TOKEN_DAYS * 24 * 60 * 60 * 1000,
+        });
+    }
+
+
+
+
     app.get("/health", (_req, res) => {
         res.json({ ok: true});
     });
